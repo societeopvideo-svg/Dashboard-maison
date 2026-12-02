@@ -1,6 +1,6 @@
-import { CONFIG as C, DEFAUTS } from './config.js?v=20261125b';
-import { Homey, forecast, geocode, actualites, previsions } from './api.js?v=20261125b';
-import { icon, TABS } from './icons.js?v=20261125b';
+import { CONFIG as C, DEFAUTS } from './config.js?v=20261202a';
+import { Homey, forecast, geocode, actualites, previsions } from './api.js?v=20261202a';
+import { icon, TABS } from './icons.js?v=20261202a';
 
 /* ---------- Stockage local (iPad uniquement) ---------- */
 const LS = 'maison.v1.';
@@ -10,6 +10,8 @@ const store = {
 };
 
 let S = { ...DEFAUTS, ...store.get('settings', {}) };
+// Tarifs TRVE août 2026 : on remplace les anciennes valeurs déjà enregistrées sur l'iPad
+if (S.tarifVersion !== DEFAUTS.tarifVersion) { S.prixKwh = DEFAUTS.prixKwh; S.aboMois = DEFAUTS.aboMois; S.tarifVersion = DEFAUTS.tarifVersion; }
 let lock = store.get('lock', { hash: null, salt: null, cred: null });
 const saveSettings = () => { if (!store.set('settings', S)) toast('Mémoire de l’iPad pleine : réglage non enregistré'); };
 const saveSettings2 = () => store.set('settings', S);
@@ -1210,7 +1212,9 @@ function viewEnergy() {
   const k = (c) => cap(C.energie.compteur, c);
   const now = new Date();
   const moisCout = k('meter_kwh_this_month') == null ? null : k('meter_kwh_this_month') * S.prixKwh + S.aboMois * (now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate());
-  const anCout = k('meter_kwh_this_year') == null ? null : k('meter_kwh_this_year') * S.prixKwh + S.aboMois * (now.getMonth() + now.getDate() / 31);
+  const anEl = anneeElec(now);
+  const anKwh = kwhAnneeElec(anEl, now);
+  const anCout = anKwh == null ? null : anKwh * S.prixKwh + S.aboMois * moisEcoulesElec(now);
   const conso = visible()
     .filter((d) => typeof d.capabilitiesObj?.measure_power?.value === 'number' && ![C.energie.linky, C.energie.solaire, C.energie.compteur].includes(d.id) && d.class !== 'solarpanel' && d.class !== 'battery')
     .sort((a, b) => b.capabilitiesObj.measure_power.value - a.capabilitiesObj.measure_power.value)
@@ -1232,8 +1236,8 @@ function viewEnergy() {
       <div class="row between"><span class="muted">Mois dernier</span><b>${nf(k('meter_kwh_last_month'), 0)} kWh</b></div>
       <div class="row between"><span class="muted">Pic du mois</span><b>${nf(k('measure_watt_max.month'), 0)} W</b></div>
     </div></div>
-    <div class="card"><h2>Cette année</h2><div class="stack">
-      <div class="row between"><span class="muted">Acheté</span><b>${nf(k('meter_kwh_this_year'), 0)} kWh</b></div>
+    <div class="card"><h2>Année élec. ${anEl}-${anEl + 1}</h2><div class="stack">
+      <div class="row between"><span class="muted">Acheté</span><b>${nf(anKwh, 0)} kWh</b></div>
       <div class="row between"><span class="muted">Coût estimé</span><b>${nf(anCout, 0)} €</b></div>
       <div class="row between"><span class="muted">Revendu (compteur)</span><b>${nf(cap(C.energie.linky, 'meter_power.exported'), 0)} kWh</b></div>
     </div></div>
@@ -1251,6 +1255,22 @@ const pad2 = (n) => String(n).padStart(2, '0');
 const cleJour = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const cleMois = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+/* Année électrique : du 1er décembre au 30 novembre (facture unique en décembre, revente calculée le 10 décembre).
+   anneeElec(d) = année de départ (décembre) ; moisElec(y) = les 12 mois de l'année qui commence en décembre y. */
+const anneeElec = (d) => (d.getMonth() === 11 ? d.getFullYear() : d.getFullYear() - 1);
+const moisElec = (y) => Array.from({ length: 12 }, (_, i) => ({ cle: `${i === 0 ? y : y + 1}-${pad2(((11 + i) % 12) + 1)}`, mois: (11 + i) % 12, annee: i === 0 ? y : y + 1 }));
+const moisEcoulesElec = (d) => ((d.getMonth() - 11 + 12) % 12) + d.getDate() / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+const compteurKwh = (c) => cap(C.energie.compteur, c);
+// kWh achetés sur l'année électrique y (null si aucun mois connu)
+function kwhAnneeElec(y, now = new Date()) {
+  let total = null;
+  for (const { cle } of moisElec(y)) {
+    const v = cle === cleMois(now) ? compteurKwh('meter_kwh_this_month') ?? histo.m[cle] : histo.m[cle];
+    if (typeof v === 'number') total = (total || 0) + v;
+  }
+  return total;
+}
 
 async function refreshConso(force = false) {
   if (!homey.ready || cs.busy || (!force && Date.now() - cs.at < 30 * 60e3)) return;
@@ -1321,16 +1341,14 @@ function viewConso() {
   const now = new Date();
   const eur = (kwh) => (kwh == null ? '–' : `${nf(kwh * prix, 2)} €`);
   const kpi = (lbl, kwh, sub) => `<div class="kpi"><div class="lbl">${lbl}</div><div class="val">${nf(kwh, kwh != null && kwh < 100 ? 1 : 0)}<span class="unit">kWh</span></div><div class="small muted">${eur(kwh)}${sub ? ' · ' + sub : ''}</div></div>`;
-  const anNb = now.getFullYear();
-  // Année en cours : le compteur « Prix consommation » a pu démarrer en cours d'année,
-  // on prend le plus grand entre lui et la somme des mois connus par l'index Linky
-  const sommeMois = Object.entries(histo.m).filter(([cm]) => cm.startsWith(`${anNb}-`) && cm !== cleMois(now)).reduce((t, [, v]) => t + v, 0) + (k('meter_kwh_this_month') || 0);
-  const anKwh = Math.max(k('meter_kwh_this_year') || 0, sommeMois) || null;
-  const top = `<div class="card"><div class="section-head"><h2>Achat au réseau</h2><span class="tag">remise à zéro le 1er janvier</span></div>
+  // Année électrique en cours : du 1er décembre au 30 novembre
+  const anEl = anneeElec(now);
+  const anKwh = kwhAnneeElec(anEl, now);
+  const top = `<div class="card"><div class="section-head"><h2>Achat au réseau</h2><span class="tag">année élec. : 1er déc. → 30 nov.</span></div>
     <div class="kpis kpis4">
       ${kpi('Aujourd’hui', k('meter_kwh_this_day'), `hier ${nf(k('meter_kwh_last_day'), 1)} kWh`)}
       ${kpi('Ce mois-ci', k('meter_kwh_this_month'), `${MOIS[(now.getMonth() + 11) % 12]} ${nf(k('meter_kwh_last_month'), 0)} kWh`)}
-      ${kpi(`Année ${anNb}`, anKwh, histo.a[anNb - 1] != null ? `${anNb - 1} : ${nf(histo.a[anNb - 1], 0)} kWh` : '')}
+      ${kpi(`Année ${anEl}-${String(anEl + 1).slice(2)}`, anKwh, kwhAnneeElec(anEl - 1) != null ? `${anEl - 1}-${String(anEl).slice(2)} : ${nf(kwhAnneeElec(anEl - 1), 0)} kWh` : '')}
     </div>
     <p class="small muted" style="margin:10px 0 0">Coût hors abonnement, au tarif de ${nf(prix, 4)} €/kWh. Abonnement : ${nf(S.aboMois, 2)} €/mois.</p></div>`;
 
@@ -1344,21 +1362,18 @@ function viewConso() {
     }
     titre = '30 derniers jours';
   } else if (cs.vue === 'mois') {
-    for (let m = 0; m < 12; m++) {
-      const cm = `${anNb}-${pad2(m + 1)}`;
-      const v = m === now.getMonth() ? k('meter_kwh_this_month') ?? histo.m[cm] : m < now.getMonth() ? histo.m[cm] : null;
-      items.push({ lbl: MOIS[m].replace('.', ''), v: typeof v === 'number' ? v : null, cur: m === now.getMonth(), long: `${MOIS[m]} ${anNb}` });
-    }
-    ghost = Array.from({ length: 12 }, (_, m) => histo.m[`${anNb - 1}-${pad2(m + 1)}`] ?? null);
-    titre = `Mois de ${anNb}`;
+    moisElec(anEl).forEach(({ cle, mois: m, annee }) => {
+      const v = cle === cleMois(now) ? compteurKwh('meter_kwh_this_month') ?? histo.m[cle] : histo.m[cle];
+      items.push({ lbl: MOIS[m].replace('.', ''), v: typeof v === 'number' ? v : null, cur: cle === cleMois(now), long: `${MOIS[m]} ${annee}` });
+    });
+    ghost = moisElec(anEl - 1).map(({ cle }) => histo.m[cle] ?? null);
+    titre = `Mois de l’année ${anEl}-${anEl + 1}`;
   } else {
-    const ys = Object.keys(histo.a).map(Number).filter((y) => y < anNb);
-    const y0 = Math.min(anNb - 2, ...ys);
-    for (let y = y0; y <= anNb; y++) {
-      const v = y === anNb ? anKwh : histo.a[y];
-      items.push({ lbl: String(y), v: typeof v === 'number' ? v : null, cur: y === anNb, long: y === anNb ? `${y} (en cours)` : String(y) });
+    for (let y = anEl - 2; y <= anEl; y++) {
+      const v = y === anEl ? anKwh : kwhAnneeElec(y);
+      items.push({ lbl: `${String(y).slice(2)}-${String(y + 1).slice(2)}`, v: typeof v === 'number' ? v : null, cur: y === anEl, long: y === anEl ? `${y}-${y + 1} (en cours)` : `${y}-${y + 1}` });
     }
-    titre = 'Par année';
+    titre = 'Par année électrique (déc. → nov.)';
   }
   total = items.reduce((t, x) => t + (x.v || 0), 0);
   const sel = cs.sel != null && items[cs.sel]?.v != null ? items[cs.sel] : null;
@@ -1367,7 +1382,7 @@ function viewConso() {
   const hist = `<div class="card c-full"><div class="section-head"><h2>Historique · ${titre}</h2><div class="seg">${seg}</div></div>
     ${barsSVG(items, { sel: cs.sel, ghost })}
     <div class="c-info">${info}</div>
-    ${ghost ? `<div class="legend"><span><i style="background:var(--accent)"></i>${anNb}</span><span><i class="lg-ghost"></i>${anNb - 1}</span></div>` : ''}</div>`;
+    ${ghost ? `<div class="legend"><span><i style="background:var(--accent)"></i>${anEl}-${anEl + 1}</span><span><i class="lg-ghost"></i>${anEl - 1}-${anEl}</span></div>` : ''}</div>`;
 
   // Consommation instantanée par appareil
   const appareils = appareilsMesures().filter((x) => x.w >= 1);

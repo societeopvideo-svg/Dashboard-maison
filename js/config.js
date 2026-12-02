@@ -148,8 +148,11 @@ export const DEFAUTS = {
   homeyUrl: '',
   homeyCloud: '',
   cle: '',
-  prixKwh: 0.1927,
-  aboMois: 19.56,
+  // Tarif TTC hors abonnement (accise + TVA) depuis le 2026-08-01 : base 0,1348 + accise 0,03062, × 1,2
+  // Abonnement TTC estimé (part fixe 178,80 €/an HT + CTA, TVA 20 %) : à vérifier sur la prochaine facture
+  tarifVersion: '2026-08',
+  prixKwh: 0.1985,
+  aboMois: 19.9,
   coefFHE: 1.04,
   // 28 % = 1,70 kWh restants dans l'app SolaX → environ 6,1 kWh utiles
   battKwh: 6.1,
