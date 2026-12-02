@@ -1,6 +1,6 @@
-import { CONFIG as C, DEFAUTS } from './config.js?v=20261202a';
-import { Homey, forecast, geocode, actualites, previsions } from './api.js?v=20261202a';
-import { icon, TABS } from './icons.js?v=20261202a';
+import { CONFIG as C, DEFAUTS } from './config.js?v=20261202c';
+import { Homey, forecast, geocode, actualites, previsions } from './api.js?v=20261202c';
+import { icon, TABS } from './icons.js?v=20261202c';
 
 /* ---------- Stockage local (iPad uniquement) ---------- */
 const LS = 'maison.v1.';
@@ -1215,6 +1215,8 @@ function viewEnergy() {
   const anEl = anneeElec(now);
   const anKwh = kwhAnneeElec(anEl, now);
   const anCout = anKwh == null ? null : anKwh * S.prixKwh + S.aboMois * moisEcoulesElec(now);
+  // Prix TTC abonnement inclus : moyenne de l'année en cours dès 500 kWh, sinon celle de la facture 1236909 (1 030,96 € / 4 063 kWh)
+  const prixTtcAbo = anKwh != null && anKwh >= 500 && anCout != null ? anCout / anKwh : 0.2538;
   const conso = visible()
     .filter((d) => typeof d.capabilitiesObj?.measure_power?.value === 'number' && ![C.energie.linky, C.energie.solaire, C.energie.compteur].includes(d.id) && d.class !== 'solarpanel' && d.class !== 'battery')
     .sort((a, b) => b.capabilitiesObj.measure_power.value - a.capabilitiesObj.measure_power.value)
@@ -1239,8 +1241,9 @@ function viewEnergy() {
     <div class="card"><h2>Année élec. ${anEl}-${anEl + 1}</h2><div class="stack">
       <div class="row between"><span class="muted">Acheté</span><b>${nf(anKwh, 0)} kWh</b></div>
       <div class="row between"><span class="muted">Coût estimé</span><b>${nf(anCout, 0)} €</b></div>
+      <div class="row between"><span class="muted">Prix TTC abonnement inclus</span><b>${nf(prixTtcAbo, 4)} €/kWh</b></div>
       <div class="row between"><span class="muted">Revendu (compteur)</span><b>${nf(cap(C.energie.linky, 'meter_power.exported'), 0)} kWh</b></div>
-    </div></div>
+    </div><p class="tarif-note">${anKwh != null && anKwh >= 500 ? 'Moyenne de l’année en cours' : 'Facture 1236909 en attendant 500 kWh'} : abonnement, accise, CTA et TVA inclus.</p></div>
     <div class="card"><h2>Qui consomme en ce moment</h2>${conso.length ? conso.map((d) => `<div class="dev"><div class="nm"><div>${esc(nm(d.id))}</div><div class="small muted">${esc(zoneName(d.zone))}</div></div><b>${nf(d.capabilitiesObj.measure_power.value, 0)} W</b></div>`).join('') : '<p class="muted">Rien de notable.</p>'}</div>
     ${cardBatteries()}
   </div>`;
