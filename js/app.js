@@ -1,6 +1,6 @@
-import { CONFIG as C, DEFAUTS } from './config.js?v=20261202c';
-import { Homey, forecast, geocode, actualites, previsions } from './api.js?v=20261202c';
-import { icon, TABS } from './icons.js?v=20261202c';
+import { CONFIG as C, DEFAUTS } from './config.js?v=20261202d';
+import { Homey, forecast, geocode, actualites, previsions } from './api.js?v=20261202d';
+import { icon, TABS } from './icons.js?v=20261202d';
 
 /* ---------- Stockage local (iPad uniquement) ---------- */
 const LS = 'maison.v1.';
@@ -10,6 +10,8 @@ const store = {
 };
 
 let S = { ...DEFAUTS, ...store.get('settings', {}) };
+// Prix TTC abonnement inclus : kWh TTC + abonnement annuel réparti sur la consommation de référence
+const tarifTotal = () => S.prixKwh + (S.aboMois * 12) / (S.kwhAnRef || 4063);
 // Tarifs TRVE août 2026 : on remplace les anciennes valeurs déjà enregistrées sur l'iPad
 if (S.tarifVersion !== DEFAUTS.tarifVersion) { S.prixKwh = DEFAUTS.prixKwh; S.aboMois = DEFAUTS.aboMois; S.tarifVersion = DEFAUTS.tarifVersion; }
 let lock = store.get('lock', { hash: null, salt: null, cred: null });
@@ -1216,7 +1218,7 @@ function viewEnergy() {
   const anKwh = kwhAnneeElec(anEl, now);
   const anCout = anKwh == null ? null : anKwh * S.prixKwh + S.aboMois * moisEcoulesElec(now);
   // Prix TTC abonnement inclus : moyenne de l'année en cours dès 500 kWh, sinon celle de la facture 1236909 (1 030,96 € / 4 063 kWh)
-  const prixTtcAbo = anKwh != null && anKwh >= 500 && anCout != null ? anCout / anKwh : 0.2538;
+  const prixTtcAbo = anKwh != null && anKwh >= 500 && anCout != null ? anCout / anKwh : tarifTotal();
   const conso = visible()
     .filter((d) => typeof d.capabilitiesObj?.measure_power?.value === 'number' && ![C.energie.linky, C.energie.solaire, C.energie.compteur].includes(d.id) && d.class !== 'solarpanel' && d.class !== 'battery')
     .sort((a, b) => b.capabilitiesObj.measure_power.value - a.capabilitiesObj.measure_power.value)
@@ -1243,7 +1245,7 @@ function viewEnergy() {
       <div class="row between"><span class="muted">Coût estimé</span><b>${nf(anCout, 0)} €</b></div>
       <div class="row between"><span class="muted">Prix TTC abonnement inclus</span><b>${nf(prixTtcAbo, 4)} €/kWh</b></div>
       <div class="row between"><span class="muted">Revendu (compteur)</span><b>${nf(cap(C.energie.linky, 'meter_power.exported'), 0)} kWh</b></div>
-    </div><p class="tarif-note">${anKwh != null && anKwh >= 500 ? 'Moyenne de l’année en cours' : 'Facture 1236909 en attendant 500 kWh'} : abonnement, accise, CTA et TVA inclus.</p></div>
+    </div><p class="tarif-note">${anKwh != null && anKwh >= 500 ? 'Moyenne de l’année en cours' : 'Estimation en attendant 500 kWh'} : abonnement, accise, CTA et TVA inclus.</p></div>
     <div class="card"><h2>Qui consomme en ce moment</h2>${conso.length ? conso.map((d) => `<div class="dev"><div class="nm"><div>${esc(nm(d.id))}</div><div class="small muted">${esc(zoneName(d.zone))}</div></div><b>${nf(d.capabilitiesObj.measure_power.value, 0)} W</b></div>`).join('') : '<p class="muted">Rien de notable.</p>'}</div>
     ${cardBatteries()}
   </div>`;
@@ -2072,8 +2074,9 @@ async function openSettings(scroll = 0) {
     </div>
 
     <div class="card set-card"><h2>Électricité</h2>
-      <div class="field"><label>Prix du kWh TTC (€)</label><input type="number" step="0.0001" min="0" data-s="prixKwh" value="${S.prixKwh}"></div>
-      <div class="field"><label>Abonnement TTC (€/mois)</label><input type="number" step="0.01" min="0" data-s="aboMois" value="${S.aboMois}"></div>
+      <div class="field"><label>Tarif TTC : kWh + abonnement = total</label>
+        <div class="row wrap"><input type="number" step="0.0001" min="0" data-s="prixKwh" value="${S.prixKwh}" style="width:110px"><span class="muted">€/kWh +</span><input type="number" step="0.01" min="0" data-s="aboMois" value="${S.aboMois}" style="width:90px"><span class="muted">€/mois =</span><b data-tarif-tot>${nf(tarifTotal(), 4)} €/kWh</b></div>
+        <span class="hint">Total TTC abonnement inclus, sur ${nf(S.kwhAnRef, 0)} kWh/an (facture 1236909)</span></div>
       <div class="field"><label>Capacité de la batterie (kWh)</label><input type="number" step="0.1" min="0" data-s="battKwh" value="${S.battKwh}"><span class="hint">Sert à calculer l’énergie restante</span></div>
       <div class="field"><label>Coefficient FHE</label><input type="number" step="0.01" min="0" max="3" data-s="coefFHE" value="${S.coefFHE}"><span class="hint">FHE = Hoymiles × ce nombre</span></div>
     </div>
@@ -2116,6 +2119,8 @@ function bindSettings(el) {
     } else if (['prixKwh', 'aboMois', 'coefFHE', 'battKwh'].includes(k)) {
       const n = parseFloat(String(t.value).replace(',', '.'));
       if (!Number.isNaN(n)) { S[k] = n; saveSettings(); }
+      const tot = t.closest('.set-card')?.querySelector('[data-tarif-tot]');
+      if (tot) tot.textContent = `${nf(tarifTotal(), 4)} €/kWh`;
     } else if (k === 'reveilCapteur') { S.reveilCapteur = t.value; saveSettings(); }
     else if (k === 'avuser') { avs(t.dataset.id).user = t.value || undefined; saveSettings(); applyAvatar(t.dataset.id); }
     else if ((k === 'avsoirde' || k === 'avsoira') && t.value) { avs(t.dataset.id)[k === 'avsoirde' ? 'soirDe' : 'soirA'] = t.value; saveSettings(); applyAvatar(t.dataset.id); }

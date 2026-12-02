@@ -153,6 +153,8 @@ export const DEFAUTS = {
   tarifVersion: '2026-08',
   prixKwh: 0.1985,
   aboMois: 19.9,
+  // Consommation annuelle de référence pour répartir l'abonnement (facture 1236909 : 4 063 kWh)
+  kwhAnRef: 4063,
   coefFHE: 1.04,
   // 28 % = 1,70 kWh restants dans l'app SolaX → environ 6,1 kWh utiles
   battKwh: 6.1,
